@@ -1,0 +1,24 @@
+# Contexto de build liviano y determinista.
+.git
+.gitignore
+.claude
+.pytest_cache
+**/__pycache__
+*.pyc
+*.pyo
+
+# Entorno virtual local (uv, macOS arm64): NO debe entrar a la imagen Linux.
+.venv/
+.uv/
+uv.lock
+
+# Estado local: se monta como volumen en runtime, no debe entrar a la imagen.
+data/
+*.db
+*.index
+*.faiss
+
+# Docs y notebooks no son necesarios para ejecutar el pipeline.
+docs/
+notebook/
+*.md

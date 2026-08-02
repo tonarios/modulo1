@@ -1,0 +1,12 @@
+{
+  "id": 101,
+  "by": "alice",
+  "title": "Show HN: A local semantic search engine over Hacker News",
+  "type": "story",
+  "text": "I built a small tool to explore HN posts with embeddings.",
+  "url": "https://example.com/hn-search",
+  "score": 42,
+  "time": 1690000000,
+  "descendants": 7,
+  "kids": [1001, 1002, 1003]
+}

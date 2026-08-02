@@ -1,0 +1,8 @@
+{
+  "id": 1001,
+  "by": "carol",
+  "text": "Great project! Have you considered adding FAISS for fast retrieval?",
+  "parent": 101,
+  "type": "comment",
+  "time": 1690000300
+}

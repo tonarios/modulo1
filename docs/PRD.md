@@ -32,8 +32,9 @@ El sistema estará completamente aislable y reproducible en cualquier entorno me
 ### 2.2 Requisitos No Funcionales
 
 * **Sin Autenticación:** La fuente es pública e interactúa mediante HTTPS GET simple.
-* **Idempotencia (Silver/Gold):** El **reproceso de un mismo `batch_id` desde la capa Bronze** hacia Silver y Gold debe dar como resultado `filas_nuevas_insertadas = 0` en Silver y `vectores_nuevos = 0` en Gold. La idempotencia **no aplica a Bronze**, que es *append-only* por diseño (ver §4 Bronze). La medición de "filas nuevas" se realiza contando *net-new* mediante `INSERT ... ON CONFLICT ... RETURNING` o comparación de `COUNT(*)` antes/después, **no** con `changes()` (que no distingue INSERT de UPDATE).
-* **Reproducibilidad del reproceso:** Dado que la API de Hacker News es **volátil** (el orden de `topstories`, los `score` y los `kids` mutan entre llamadas), la prueba de idempotencia **relee el snapshot ya persistido en Bronze** para el `batch_id` dado, en lugar de volver a llamar a la API. Esto convierte a Bronze en la fuente de verdad reproducible del pipeline.
+* **Idempotencia (Silver/Gold) = sin duplicados por clave natural:** La segunda ingesta del mismo conjunto de ítems hacia Silver y Gold **no debe duplicar filas ni vectores** por clave natural `id`. Criterio de éxito medible: `filas_nuevas_insertadas = 0` en Silver (el UPSERT actualiza, no inserta) y **cero `item_id` duplicados** (`vectores_nuevos = 0`) en Gold. La idempotencia **no aplica a Bronze**, que es *append-only* por diseño: cada ingesta añade filas bajo un `batch_id` **nuevo** (ver §4 Bronze). La medición de "filas nuevas" se realiza contando *net-new* mediante `INSERT ... ON CONFLICT ... RETURNING` o comparación de `COUNT(*)` antes/después, **no** con `changes()` (que no distingue INSERT de UPDATE).
+    * **Nota sobre Gold (conteo estable, no cero-trabajo):** si el texto consolidado de un ítem cambió entre corridas (contenido volátil de HN), ese ítem **se re-embebe** y su vector se **actualiza in-place** por `item_id` — esto es correcto y **no** cuenta como duplicado. Éxito = `vectores_nuevos = 0`, admitiendo `vectores_actualizados ≥ 0`.
+* **Reproducibilidad vía semilla guardada:** Dado que la API de Hacker News es **volátil** (el orden de `topstories`, los `score` y los `kids` mutan entre llamadas), la segunda corrida **no** re-descubre qué ítems traer: **reusa la lista de IDs de la llamada inicial** (`topstories`/`askstories`/`jobstories`) persistida en Bronze por la primera corrida. Esto **fija el conjunto de ítems** (misma semilla), mientras que la **cascada** que baja el detalle de cada `item/{id}` y sus comentarios **sí vuelve a llamar la API en vivo**. Así Bronze crece con payloads frescos reales (nuevo `batch_id`) sobre el mismo universo de IDs, y Silver/Gold absorben la re-ingesta sin duplicar. Como el contenido puede mutar, el criterio de idempotencia es *conteo estable*, no *cero re-embebido*.
 * **Resiliencia de Red:** Toda llamada HTTP debe usar `timeout` explícito (p. ej. 10 s), **reintentos con backoff exponencial** (p. ej. 3 intentos) ante errores 5xx/timeout, y manejar el caso en que la API devuelve `null` (ítems borrados o inexistentes en HN) descartando el ítem sin abortar el lote.
 * **Persistencia Única:** Base de datos relacional local **SQLite** (`data/medallion.db`) montada sobre un volumen de Docker. Las claves foráneas deben habilitarse explícitamente por conexión (`PRAGMA foreign_keys = ON`, desactivadas por defecto en SQLite).
 * **Cero Scraping Externo:** Los embeddings se generarán exclusivamente con los campos de texto nativos devueltos por la API de Hacker News (`title`, `text` de historias/comentarios).
@@ -76,9 +77,9 @@ El sistema estará completamente aislable y reproducible en cualquier entorno me
 
 ### 🟤 Capa Bronze (Datos Crudos con Historial)
 
-Guarda cada payload JSON intacto tal como viene de la API, agregando metadatos de auditabilidad. Es la **fuente de verdad reproducible**: el reproceso de Silver/Gold se alimenta releyendo esta capa por `batch_id`, nunca re-llamando a la API.
+Guarda cada payload JSON intacto tal como viene de la API, agregando metadatos de auditabilidad. Almacena también el payload de la **llamada inicial** (las listas de IDs de `topstories`/`askstories`/`jobstories`), que actúa como **semilla reproducible**: la segunda corrida relee esa lista de IDs desde Bronze para fijar el conjunto de ítems, y re-llama la API en vivo para el detalle de cada ítem, escribiendo un `batch_id` nuevo.
 
-* **Estrategia:** Registro acumulativo append-only. Cada ejecución añade filas nuevas (incluso al reprocesar un lote existente); Bronze **no** se somete al criterio de idempotencia.
+* **Estrategia:** Registro acumulativo append-only. **Cada ingesta genera su propio `batch_id`** (`batch_001`, `batch_002`, …) y añade filas nuevas, incluso cuando re-ingiere el mismo universo de IDs; distintos `batch_id` pueden apuntar a los mismos `raw_item_id`. Bronze **no** se somete al criterio de idempotencia.
 * **Esquema de Tabla:** `bronze_raw_payloads`
 
 | Campo | Tipo | Descripción |
@@ -199,7 +200,7 @@ Documento = título + " " + (texto_publicación si existe) + " " + (concatenaci�
 | `updated_at` | TIMESTAMP | NOT NULL |
 
 > **Decisión:** el vector se persiste como `BLOB` (no JSON) por ser ~4× más compacto y de parseo directo. SQLite es la **fuente de verdad** de los vectores; el índice FAISS se **reconstruye** desde esta tabla, garantizando que el índice y la BD nunca divergen.
-> **Idempotencia de Gold:** en un reproceso, si `text_hash` coincide con el ya almacenado, no se re-genera el embedding (`vectores_nuevos = 0`).
+> **Idempotencia de Gold (conteo estable, no cero-trabajo):** en la segunda corrida, `gold_embeddings` **no gana filas nuevas** por `item_id` (PRIMARY KEY natural). Si `text_hash` coincide con el almacenado, se **salta** la re-embebición. Si el contenido mutó (API volátil) y `text_hash` cambió, el embedding se **regenera y actualiza in-place** por `item_id` (UPSERT `ON CONFLICT(item_id) DO UPDATE`) — cuenta como `vectores_actualizados`, **no** como `vectores_nuevos`. Éxito de idempotencia = `vectores_nuevos = 0` (sin `item_id` duplicados), admitiendo `vectores_actualizados ≥ 0`.
 
 #### 4. Índice Vectorial (FAISS)
 
@@ -254,19 +255,20 @@ Para dar el proyecto como completado, el pipeline debe pasar el siguiente flujo 
 
 ### 🧪 Protocolo de Demostración de Idempotencia
 
-1. **Primera Ejecución (`Batch 1`):**
+1. **Primera Ejecución (`batch_001`):**
 * Se ejecuta `python main.py --batch batch_001`.
+* La llamada inicial (`topstories`/`askstories`/`jobstories`) devuelve las listas de IDs, que se **persisten en Bronze** como semilla; luego se cascada el detalle de cada ítem y sus comentarios.
 * **Resultado esperado:**
-* `bronze_raw_payloads`: +N filas crudas.
+* `bronze_raw_payloads`: +N filas crudas bajo `batch_001` (incluida la semilla de IDs).
 * `silver_stories` / `silver_jobs` / `silver_comments`: Registros insertados.
 * Log en consola: `Nuevas filas procesadas en Silver: X`.
 
-2. **Segunda Ejecución (`Batch 1` - Reproceso sobre el snapshot de Bronze):**
-* Se ejecuta el reproceso **releyendo el mismo `batch_id` desde Bronze** (p. ej. `python main.py --reprocess batch_001`), **sin** volver a llamar a la API, para aislar la prueba de la volatilidad de Hacker News.
+2. **Segunda Ejecución (re-ingesta *seeded*, `batch_002`):**
+* Se ejecuta la re-ingesta reusando la **semilla de IDs guardada** por `batch_001` (p. ej. `python main.py --reingest-seed batch_001`), que escribe un **`batch_id` nuevo** (`batch_002`). La semilla fija *qué* ítems se traen; la cascada de detalle/comentarios **vuelve a llamar la API en vivo**.
 * **Resultado esperado:**
-* `bronze_raw_payloads`: sin cambios (el reproceso no re-ingiere; Bronze solo crece con nuevas *ingestas* desde la API).
-* `silver_stories` / `silver_jobs` / `silver_comments`: **`filas_nuevas_insertadas = 0`** (idempotencia por UPSERT `ON CONFLICT DO UPDATE`).
-* `gold_embeddings`: **`vectores_nuevos = 0`** (los `text_hash` coinciden, no se re-embebe).
+* `bronze_raw_payloads`: **+M filas nuevas bajo `batch_002`** (append-only; mismos `raw_item_id`, `batch_id` nuevo). Bronze crece por diseño.
+* `silver_stories` / `silver_jobs` / `silver_comments`: **`filas_nuevas_insertadas = 0`** — conteo estable por clave natural (UPSERT `ON CONFLICT DO UPDATE` actualiza campos volátiles como `score`, no duplica).
+* `gold_embeddings`: **`vectores_nuevos = 0`** (sin `item_id` duplicados). Los ítems cuyo `text_hash` no cambió se saltan; los que mutaron se **actualizan in-place** (`vectores_actualizados ≥ 0`), sin agregar filas.
 
 3. **Prueba de Búsqueda Semántica:**
 * Ejecución en script CLI o Jupyter Notebook del comando:
@@ -286,5 +288,5 @@ Independientes de la API (usan payloads mockeados en `tests/fixtures/`), ejecuta
 1. **Validación Silver:** payloads válidos pasan; payloads malformados (campos faltantes, tipos incorrectos) van a `silver_quarantine` con su `error_reason`.
 2. **Idempotencia UPSERT:** insertar el mismo registro dos veces deja `COUNT(*)` constante y actualiza (no duplica) los campos.
 3. **Reconstrucción de embeddings:** `np.frombuffer(blob, dtype='float32')` recupera el vector original; el índice FAISS reconstruido desde SQLite devuelve los mismos IDs.
-4. **No-regeneración por hash:** un reproceso con `text_hash` idéntico reporta `vectores_nuevos = 0`.
+4. **No-regeneración / actualización por hash:** un reproceso con `text_hash` idéntico **salta** la re-embebición; con `text_hash` distinto **actualiza el vector in-place** por `item_id` (sin agregar fila). En ambos casos `vectores_nuevos = 0`.
 5. **Umbral de cuarentena:** un lote con `tasa_cuarentena > 20 %` hace fallar el pipeline con código de salida distinto de cero.
