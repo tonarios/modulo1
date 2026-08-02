@@ -24,6 +24,9 @@ __pycache__/
 hf-cache/
 .cache/
 
+# --- Reporte generado (HTML/PDF pesados; se regeneran con build_report.py) ---
+reporte/
+
 # --- Config local de Claude Code (personal, no compartida) ------------------
 .claude/settings.local.json
 
