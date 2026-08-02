@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo '=== 💓 HEARTBEAT (estado del pipeline Medallón) ==='; cat docs/HEARTBEAT.md 2>/dev/null || echo '(docs/HEARTBEAT.md no encontrado)'",
+            "statusMessage": "Cargando heartbeat del pipeline…"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo '{\"systemMessage\":\"💓 Recuerda actualizar docs/HEARTBEAT.md si avanzaste en alguna capa (estado, decisiones, siguiente paso).\"}'"
+          }
+        ]
+      }
+    ]
+  }
+}

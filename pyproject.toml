@@ -1,0 +1,38 @@
+# ============================================================================
+# Pipeline Medallón Hacker News — proyecto gestionado con uv
+# Versiones FIJAS (==) para builds deterministas (PRD §5).
+# Espejo de requirements.txt; la imagen Docker (python:3.11-slim) usa el mismo set.
+# ============================================================================
+[project]
+name = "medallion-hn"
+version = "0.1.0"
+description = "Pipeline Medallón (Bronze/Silver/Gold) sobre la API de Hacker News con búsqueda semántica."
+requires-python = "==3.11.*"
+dependencies = [
+    "pydantic==2.12.5",              # Silver: validación de contratos (API v2)
+    "sentence-transformers==3.3.1",  # Gold: embeddings all-MiniLM-L6-v2 (384d)
+    "torch==2.5.1",                  # backend de sentence-transformers (CPU)
+    "faiss-cpu==1.13.0",             # Gold: IndexIDMap(IndexFlatIP(384)) — coseno
+    "numpy==2.0.2",                  # BLOB float32 <-> np.frombuffer
+    "requests==2.32.5",              # Infra: cliente HTTP hacia la API de HN
+]
+
+[dependency-groups]
+# Dev/test: no requerido en la imagen de runtime.
+dev = [
+    "pytest==8.4.2",                 # Suite §6, sin dependencia de la API
+]
+
+# --- uv: layout de aplicación (no paquete instalable) -----------------------
+[tool.uv]
+package = false
+
+# Índice CPU-only de PyTorch: evita el bundle CUDA (~800MB) en Linux/Docker.
+# En macOS/Windows torch resuelve desde PyPI (rueda nativa), por eso el marcador.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]

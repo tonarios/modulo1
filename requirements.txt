@@ -1,0 +1,19 @@
+# ============================================================================
+# Pipeline Medallón Hacker News — dependencias con versiones FIJAS (==)
+# Builds Docker deterministas (PRD §5). Ruedas verificadas para cp311/linux.
+# Base de ejecución: python:3.11-slim
+# ============================================================================
+
+# Índice adicional para la rueda CPU-only de torch (evita el bundle CUDA ~800MB
+# de PyPI y mantiene el contenedor liviano y reproducible). torch==2.5.1
+# resuelve a 2.5.1+cpu desde este índice.
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# --- Núcleo crítico (fijado exacto) ------------------------------------------
+pydantic==2.12.5              # Silver: validación de contratos (API v2)
+sentence-transformers==3.3.1 # Gold: embeddings all-MiniLM-L6-v2 (384d)
+torch==2.5.1                 # backend CPU de sentence-transformers (rueda +cpu)
+faiss-cpu==1.13.0            # Gold: IndexIDMap(IndexFlatIP(384)) — coseno
+numpy==2.0.2                 # BLOB float32 <-> np.frombuffer; álgebra de vectores
+requests==2.32.5             # Infra: cliente HTTP hacia la API de Hacker News
+pytest==8.4.2               # Suite de pruebas (§6), sin dependencia de la API

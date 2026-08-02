@@ -1,0 +1,28 @@
+# ============================================================================
+# Pipeline Medallón Hacker News — orquestación local (PRD §5)
+# Un servicio; el estado (medallion.db + faiss.index) sobrevive al contenedor
+# vía bind mount a ./data. La caché de modelos HF usa un named volume para no
+# re-descargar all-MiniLM-L6-v2 en cada corrida.
+# ============================================================================
+services:
+  pipeline:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: medallion-hn:latest
+    container_name: medallion-hn
+    environment:
+      PYTHONUNBUFFERED: "1"
+      HF_HOME: /opt/hf-cache
+    volumes:
+      # Persistencia única (PRD §2.2): SQLite + índice FAISS en el host.
+      - ./data:/app/data
+      # Caché de embeddings model (acelera corridas; no es dato de negocio).
+      - hf-cache:/opt/hf-cache
+    # Override de argumentos del ENTRYPOINT (python main.py ...):
+    #   Primera corrida:  docker compose run --rm pipeline --batch batch_001
+    #   Re-ingesta seeded: docker compose run --rm pipeline --reingest-seed batch_001
+    command: ["--batch", "batch_001"]
+
+volumes:
+  hf-cache:

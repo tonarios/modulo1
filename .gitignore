@@ -1,0 +1,37 @@
+# ============================================================================
+# Pipeline Medallón Hacker News — .gitignore
+# ============================================================================
+
+# --- Entorno virtual (uv) ---------------------------------------------------
+.venv/
+.uv/
+
+# --- Estado del pipeline (se regenera; persiste vía volumen, no en git) ------
+data/
+*.db
+*.index
+*.faiss
+
+# --- Cachés de Python / test ------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Caché de modelos HuggingFace / sentence-transformers -------------------
+hf-cache/
+.cache/
+
+# --- Reporte generado (HTML/PDF pesados; se regeneran con build_report.py) ---
+reporte/
+
+# --- Config local de Claude Code (personal, no compartida) ------------------
+.claude/settings.local.json
+
+# --- Sistema operativo / editores -------------------------------------------
+.DS_Store
+*.swp
+.idea/
+.vscode/
